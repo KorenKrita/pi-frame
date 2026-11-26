@@ -37,7 +37,7 @@ export function isBlankLine(line: string): boolean {
 }
 
 /** Drop leading/trailing blank lines (Box paddingY, leading Spacer). */
-export function trimBlankEdges(lines: string[]): string[] {
+export function trimBlankEdges(lines: readonly string[]): string[] {
   let start = 0;
   let end = lines.length;
   while (start < end && isBlankLine(lines[start]!)) start++;

@@ -91,13 +91,13 @@ interface State {
 interface Globals {
   state: State;
   originals: {
-    toolRender: (this: ToolExecutionComponent, width: number) => string[];
+    toolRender: (this: ToolExecutionComponent, width: number) => ReturnType<ToolExecutionComponent["render"]>;
     toolHandleMouse?: ToolExecutionComponent["handleMouse"];
-    assistantRender: (this: AssistantMessageComponent, width: number) => string[];
+    assistantRender: (this: AssistantMessageComponent, width: number) => ReturnType<AssistantMessageComponent["render"]>;
     assistantUpdateContent: (this: AssistantMessageComponent, ...args: unknown[]) => void;
-    customMessageRender: (this: CustomMessageComponent, width: number) => string[];
-    bashExecutionRender: (this: BashExecutionComponent, width: number) => string[];
-    userMessageRender?: (this: UserMessageComponent, width: number) => string[];
+    customMessageRender: (this: CustomMessageComponent, width: number) => ReturnType<CustomMessageComponent["render"]>;
+    bashExecutionRender: (this: BashExecutionComponent, width: number) => ReturnType<BashExecutionComponent["render"]>;
+    userMessageRender?: (this: UserMessageComponent, width: number) => ReturnType<UserMessageComponent["render"]>;
     userMessageInvalidate?: (this: UserMessageComponent) => void;
   };
   /** Re-pointed on every module evaluation so a /reload swaps in the new code. */
@@ -184,7 +184,7 @@ class Framed implements Renderable {
     private readonly inner: Renderable,
     private readonly title: string,
   ) {}
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     if (width < MIN_FRAME_WIDTH) return this.inner.render(width);
     const style = S().frameStyle;
     const lines = trimBlankEdges(this.inner.render(width - frameOverhead(style)));
@@ -200,7 +200,7 @@ class Framed implements Renderable {
 /** Assistant prose. boxed: `┃ text` accent bar. rules (copy mode): dotted rule above and below, no bar. */
 class Rail implements Renderable {
   constructor(private readonly inner: Renderable) {}
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     if (width < MIN_FRAME_WIDTH) return this.inner.render(width);
     const paint = fg("accent");
     if (S().frameStyle === "rules") {
@@ -466,7 +466,7 @@ function patchedToolHandleMouse(this: ToolExecutionComponent, event: TuiMouseEve
   return undefined;
 }
 
-function patchedToolRender(this: ToolExecutionComponent, width: number): string[] {
+function patchedToolRender(this: ToolExecutionComponent, width: number): ReturnType<ToolExecutionComponent["render"]> {
   toolTitles.delete(this);
   const folded = renderFoldSummary(this, width);
   if (folded) return folded;
@@ -546,7 +546,7 @@ function isThinkingRow(child: unknown): boolean {
   return (child as { piFrameKind?: string } | null)?.piFrameKind === "thinking";
 }
 
-function patchedAssistantRender(this: AssistantMessageComponent, width: number): string[] {
+function patchedAssistantRender(this: AssistantMessageComponent, width: number): ReturnType<AssistantMessageComponent["render"]> {
   const folded = renderFoldSummary(this, width);
   if (folded) return folded;
   if (!S().fold.stripThinking.has(this)) return globals.originals.assistantRender.call(this, width);
@@ -570,11 +570,11 @@ function patchedAssistantRender(this: AssistantMessageComponent, width: number):
   }
 }
 
-function patchedCustomMessageRender(this: CustomMessageComponent, width: number): string[] {
+function patchedCustomMessageRender(this: CustomMessageComponent, width: number): ReturnType<CustomMessageComponent["render"]> {
   return renderFoldSummary(this, width) ?? globals.originals.customMessageRender.call(this, width);
 }
 
-function patchedBashExecutionRender(this: BashExecutionComponent, width: number): string[] {
+function patchedBashExecutionRender(this: BashExecutionComponent, width: number): ReturnType<BashExecutionComponent["render"]> {
   return renderFoldSummary(this, width) ?? globals.originals.bashExecutionRender.call(this, width);
 }
 
@@ -670,7 +670,7 @@ function patchedUserMessageInvalidate(this: UserMessageComponent): void {
   if (child instanceof Markdown) plainUserBodies.delete(child);
 }
 
-function patchedUserMessageRender(this: UserMessageComponent, width: number): string[] {
+function patchedUserMessageRender(this: UserMessageComponent, width: number): ReturnType<UserMessageComponent["render"]> {
   const state = S();
   const theme = state.theme;
   const body = userMessageBody(this);
@@ -784,7 +784,7 @@ function hookChatContainer(chat: ContainerLike): void {
   if (holder[marker]) return;
   holder[marker] = true;
   const original = Container.prototype.render;
-  holder.render = function (this: ContainerLike, width: number): string[] {
+  holder.render = function (this: ContainerLike, width: number): ReturnType<Container["render"]> {
     globals.hooks.recomputePlan(this);
     return original.call(this as unknown as Container, width);
   };

@@ -28,6 +28,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import { makeBoxPainters, renderBoxRow, renderBoxRowIfVisible } from "./box.js";
+import {
+	getStatuslineFactoryMeta,
+	isInsideBoxRender,
+	markStatuslineFactory,
+	withBoxRenderGuard,
+} from "./editor-factory.js";
 import { SegmentContextBuilder } from "./context.js";
 import {
 	collapseFooterLayoutSlot,
@@ -45,8 +51,27 @@ import { theme } from "./theme.js";
 import { TokenRateMonitor } from "./token-rate.js";
 import { isMessageKind, type StatusIndicatorKind, StatusTransition } from "./working-status.js";
 type EditorFactory = NonNullable<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>>;
+type RenderOutput = ReturnType<ReturnType<EditorFactory>["render"]>;
 
 const WORKING_FADE_FRAME_MS = 30;
+const FOOTER_PATCHES = Symbol.for("pi-frame/statusline/footer-patches");
+type FooterPatchState = {
+	readonly original: Component["render"];
+	readonly boundOriginal: Component["render"];
+	readonly hadOwnRender: boolean;
+	restoreLayout: (() => void) | undefined;
+	readonly owners: Set<object>;
+};
+
+function getFooterPatches(): WeakMap<Component, FooterPatchState> {
+	const g = globalThis as unknown as Record<symbol, WeakMap<Component, FooterPatchState> | undefined>;
+	let map = g[FOOTER_PATCHES];
+	if (!map) {
+		map = new WeakMap();
+		g[FOOTER_PATCHES] = map;
+	}
+	return map;
+}
 
 export function installStatusline(pi: ExtensionAPI) {
 	const state = createSettingsState();
@@ -56,10 +81,11 @@ export function installStatusline(pi: ExtensionAPI) {
 	let activeCtx: ExtensionContext | undefined;
 	let ourFactory: EditorFactory | undefined;
 	let wrappedFactory: EditorFactory | undefined;
+	let instanceActive = false;
+	const footerOwner = {};
 	let ensureTimer: ReturnType<typeof setInterval> | undefined;
 	let patchedFooter: Component | undefined;
-	let footerRenderOriginal: ((width: number) => string[]) | undefined;
-	let restoreFooterLayout: (() => void) | undefined;
+	let footerRenderOriginal: Component["render"] | undefined;
 	// The CustomEditor this extension constructed itself (undefined when it wraps
 	// another extension's editor), and the host's status spinner captured from
 	// that editor. pi 0.85 sends only working; 0.86 sends all four kinds.
@@ -144,11 +170,11 @@ export function installStatusline(pi: ExtensionAPI) {
 	type BoxGeometry = { innerWidth: number; innerHeight: number; bottomIdx: number; bottomShown: boolean };
 
 	const renderBoxed = (
-		innerRender: (width: number) => string[],
+		innerRender: (width: number) => RenderOutput,
 		width: number,
 		editor: { borderColor?: (str: string) => string },
 		layout: { geometry?: BoxGeometry },
-	): string[] => {
+	): RenderOutput => {
 		layout.geometry = undefined;
 		const ctx = activeCtx;
 		if (!ctx || width < MIN_BOXED_WIDTH) return innerRender(width);
@@ -157,7 +183,7 @@ export function installStatusline(pi: ExtensionAPI) {
 		// share one width budget. Border rows split it 3/3 (╭── … ──╮); text rows
 		// split it 2/4 to sit the cursor one column closer to the left edge.
 		const innerWidth = width - 6;
-		const lines = innerRender(innerWidth);
+		const lines = withBoxRenderGuard(() => innerRender(innerWidth));
 		// Rows are [top border, ...text rows, bottom border, ...autocomplete rows];
 		// autocomplete rows only exist while the dropdown is open, so the bottom
 		// border is the last row unless autocompleteState (TS-private on Editor,
@@ -166,7 +192,7 @@ export function installStatusline(pi: ExtensionAPI) {
 		if ((editor as unknown as { autocompleteState?: unknown }).autocompleteState) {
 			while (bottomIdx > 0 && !isBorderRow(lines[bottomIdx] ?? "")) bottomIdx--;
 		}
-		if (lines.length < 3 || bottomIdx < 2) return innerRender(width);
+		if (lines.length < 3 || bottomIdx < 2) return withBoxRenderGuard(() => innerRender(width));
 
 		const hint = stripAnsi(lines[bottomIdx] ?? "").match(/[↑↓] \d+ more/)?.[0] ?? "";
 		const effective = state.effective;
@@ -265,7 +291,7 @@ export function installStatusline(pi: ExtensionAPI) {
 			let boxRenderFailed = false;
 			editor.render = width => {
 				layout.geometry = undefined;
-				if (boxRenderFailed) return innerRender(width);
+				if (!instanceActive || boxRenderFailed || isInsideBoxRender()) return innerRender(width);
 				try {
 					return renderBoxed(innerRender, width, editor, layout);
 				} catch (err) {
@@ -284,6 +310,7 @@ export function installStatusline(pi: ExtensionAPI) {
 			const innerMouse = editor.handleMouse?.bind(editor);
 			if (innerMouse) {
 				editor.handleMouse = event => {
+					if (!instanceActive) return innerMouse(event);
 					const g = layout.geometry;
 					if (!g) return innerMouse(event);
 					if (event.y < 1) return undefined;
@@ -301,9 +328,26 @@ export function installStatusline(pi: ExtensionAPI) {
 		const ctx = activeCtx;
 		if (!ctx) return;
 		const current = ctx.ui.getEditorComponent();
-		if (ourFactory && current === ourFactory) return;
+		// Another live/reloaded instance already owns this editor. Never nest
+		// statusline wrappers, even when their factory identities differ.
+		const meta = getStatuslineFactoryMeta(current);
+		if (meta) {
+			if (meta.active()) return;
+			// Reclaim a factory left behind by an already shut-down statusline instance.
+			const base = meta.inner as EditorFactory | undefined;
+			wrappedFactory = base;
+			ourFactory = markStatuslineFactory(wrapFactory(base), {
+				active: () => instanceActive,
+				inner: base,
+			});
+			ctx.ui.setEditorComponent(ourFactory);
+			return;
+		}
 		wrappedFactory = current;
-		ourFactory = wrapFactory(current);
+		ourFactory = markStatuslineFactory(wrapFactory(current), {
+			active: () => instanceActive,
+			inner: current,
+		});
 		ctx.ui.setEditorComponent(ourFactory);
 	};
 
@@ -351,15 +395,33 @@ export function installStatusline(pi: ExtensionAPI) {
 				if (footer) break;
 			}
 			if (!footer) return;
-			const orig = footer.render.bind(footer);
-			footerRenderOriginal = orig;
-			footer.render = width => filterVisibleRows(orig(width).slice(2));
+			const patches = getFooterPatches();
+			const existing = patches.get(footer);
+			if (existing && existing.owners.size > 0) {
+				existing.owners.add(footerOwner);
+				footerRenderOriginal = existing.boundOriginal;
+			} else {
+				const hadOwnRender = Object.prototype.hasOwnProperty.call(footer, "render");
+				const orig = footer.render;
+				const bound = orig.bind(footer);
+				const patch: FooterPatchState = {
+					original: orig,
+					boundOriginal: bound,
+					hadOwnRender,
+					restoreLayout: undefined,
+					owners: new Set([footerOwner]),
+				};
+				patches.set(footer, patch);
+				footerRenderOriginal = bound;
+				footer.render = width => filterVisibleRows(bound(width).slice(2));
+			}
 			patchedFooter = footer;
 		}
-		if (!restoreFooterLayout) {
+		const patch = getFooterPatches().get(patchedFooter);
+		if (patch && !patch.restoreLayout) {
 			const layoutRoot = (tui as unknown as { layoutRoot?: unknown }).layoutRoot;
 			// No-op on pi >= 0.86; retained for supported 0.84/0.85 hosts.
-			restoreFooterLayout = collapseFooterLayoutSlot(layoutRoot, patchedFooter);
+			patch.restoreLayout = collapseFooterLayoutSlot(layoutRoot, patchedFooter);
 		}
 	};
 
@@ -375,6 +437,7 @@ export function installStatusline(pi: ExtensionAPI) {
 
 	pi.on("session_start", (_event, ctx) => {
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
+		instanceActive = true;
 		activeCtx = ctx;
 		builder.attach(ctx);
 		rateMonitor.enable();
@@ -403,16 +466,30 @@ export function installStatusline(pi: ExtensionAPI) {
 			clearInterval(ensureTimer);
 			ensureTimer = undefined;
 		}
+		instanceActive = false;
 		if (activeCtx && ourFactory && activeCtx.ui.getEditorComponent() === ourFactory) {
 			activeCtx.ui.setEditorComponent(wrappedFactory);
 		}
-		if (patchedFooter && footerRenderOriginal) {
-			patchedFooter.render = footerRenderOriginal;
+		if (patchedFooter) {
+			const patches = getFooterPatches();
+			const patch = patches.get(patchedFooter);
+			if (patch) {
+				patch.owners.delete(footerOwner);
+				if (patch.owners.size === 0) {
+					if (patch.hadOwnRender) {
+						patchedFooter.render = patch.original;
+					} else {
+						Reflect.deleteProperty(patchedFooter, "render");
+					}
+					patch.restoreLayout?.();
+					patches.delete(patchedFooter);
+				}
+			} else if (footerRenderOriginal) {
+				patchedFooter.render = footerRenderOriginal;
+			}
 		}
-		restoreFooterLayout?.();
 		patchedFooter = undefined;
 		footerRenderOriginal = undefined;
-		restoreFooterLayout = undefined;
 		ourFactory = undefined;
 		wrappedFactory = undefined;
 		activeEditor = undefined;

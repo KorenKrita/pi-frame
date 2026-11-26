@@ -10,7 +10,7 @@ import {
 import { Container, Spacer } from "@earendil-works/pi-tui";
 
 export interface Renderable {
-  render(width: number): string[];
+  render(width: number): readonly string[];
   invalidate?(): void;
 }
 
