@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
-import * as themeModule from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import * as themeModule from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { SessionManager } from "../loader/session.ts";
 
 initTheme("dark");

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { ToolExecutionComponent, initTheme } from "@earendil-works/pi-coding-agent";
 import { Container, ScrollView, Text, TuiAltScreen, stripTerminalSequences, type Terminal } from "@earendil-works/pi-tui";
-import { createChatViewport } from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/chat-viewport.js";
-import * as themeModule from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
-import { createInteractiveTuiReference } from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/tui-renderer.js";
+import { createChatViewport } from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/chat-viewport.js";
+import * as themeModule from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { createInteractiveTuiReference } from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/tui-renderer.js";
 import piFrame from "../index.ts";
 
 // The terminal is the only fake renderer boundary. Keyboard and SGR mouse reports

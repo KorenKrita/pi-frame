@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
-import { ToolExecutionComponent, initTheme } from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/index.js";
-import { loadExtensions } from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js";
-import { Text, stripTerminalSequences } from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-tui/dist/index.js";
-import * as themeModule from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { ToolExecutionComponent, initTheme } from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/index.js";
+import { loadExtensions } from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js";
+import { Text, stripTerminalSequences } from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-tui/dist/index.js";
+import * as themeModule from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 
 const extensionPath = fileURLToPath(new URL("../index.ts", import.meta.url));
 // Keep the developer's real ~/.pi/agent settings out of the run (read lazily at extension load).

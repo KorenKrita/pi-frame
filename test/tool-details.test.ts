@@ -6,7 +6,7 @@ import {
   initTheme,
 } from "@earendil-works/pi-coding-agent";
 import { Container, MouseRegion, Text, getCapabilities, setCapabilities, stripTerminalSequences, visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import * as themeModule from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import * as themeModule from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import piFrame from "../index.ts";
 
 type Definition = ConstructorParameters<typeof ToolExecutionComponent>[4];

@@ -27,7 +27,7 @@ let toolsExpanded = false;
 const listeners: Function[] = [];
 const statuses: Record<string, string> = {};
 const ui: any = {
-  theme: (initTheme("dark"), (await import("/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js")).theme),
+  theme: (initTheme("dark"), (await import("/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js")).theme),
   setWidget: (k: string, f: any) => { if (typeof f === "function") f(tui, ui.theme); },
   onTerminalInput: (h: Function) => { listeners.push(h); return () => {}; },
   setToolsExpanded: (e: boolean) => { toolsExpanded = e; for (const c of chat.children as any[]) c.setExpanded?.(e); },

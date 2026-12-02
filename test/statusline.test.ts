@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { createSettingsState, saveSettings } from "../statusline/settings.ts";
 import { installStatusline } from "../statusline/index.ts";
-import { KeybindingsManager } from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
-import { getEditorTheme } from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
-import * as themeModule from "/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { KeybindingsManager } from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
+import { getEditorTheme } from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import * as themeModule from "/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 
 const agentDir = () => process.env.PI_CODING_AGENT_DIR!;

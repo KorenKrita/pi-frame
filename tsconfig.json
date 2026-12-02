@@ -7,10 +7,10 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
-    "typeRoots": ["/Users/korenkrita/.bun/install/global/node_modules/@types"],
+    "typeRoots": ["/Users/korenkrita/.pi/agent/npm/node_modules/@types"],
     "types": ["node"],
     "paths": {
-      "@earendil-works/*": ["/Users/korenkrita/.bun/install/global/node_modules/@earendil-works/*"]
+      "@earendil-works/*": ["/Users/korenkrita/.pi/agent/npm/node_modules/@earendil-works/*"]
     }
   },
   "include": ["*.ts", "loader/*.ts", "statusline/*.ts"]
