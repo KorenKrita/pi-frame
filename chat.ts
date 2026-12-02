@@ -98,12 +98,45 @@ function isPlainContainer(node: unknown): node is ContainerLike {
   return node instanceof Container && (node as object).constructor === Container;
 }
 
-function hasChatRows(children: unknown[]): boolean {
+/** Pi 1.7's TranscriptContainer subclasses Container to virtualize off-screen rows. */
+function isTranscriptContainer(node: unknown): node is ContainerLike {
+  if (!(node instanceof Container)) return false;
+  const candidate = node as unknown as { renderEndFirst?: unknown; completeNow?: unknown };
+  return typeof candidate.renderEndFirst === "function" && typeof candidate.completeNow === "function";
+}
+
+function isChatContainerCandidate(node: unknown): node is ContainerLike {
+  return isPlainContainer(node) || isTranscriptContainer(node);
+}
+
+function readNodeChildren(node: object): readonly unknown[] | undefined {
+  const n = node as { childComponents?: () => readonly unknown[]; children?: unknown[] };
+  if (typeof n.childComponents === "function") return n.childComponents();
+  return Array.isArray(n.children) ? n.children : undefined;
+}
+
+/**
+ * Currently resident/mounted rows of a chat container without materializing deferred history.
+ * On Pi 1.7's TranscriptContainer, reading `.children` calls `completeNow()` and drains all lazy rows.
+ */
+export function chatRows(chat: ContainerLike): readonly Renderable[] {
+  const c = chat as unknown as {
+    mountedRows?: readonly Renderable[];
+    childComponents?: () => readonly Renderable[];
+    children?: Renderable[];
+  };
+  if (Array.isArray(c.mountedRows)) return c.mountedRows;
+  if (typeof c.childComponents === "function") return c.childComponents();
+  return Array.isArray(c.children) ? c.children : [];
+}
+
+function hasChatRows(children: readonly unknown[]): boolean {
   return children.some((c) => isUserRow(c) || isToolRow(c) || isAssistantRow(c));
 }
 
 /**
- * documentContainer = Container[headerContainer, loadedResourcesContainer, chatContainer], all plain Containers.
+ * documentContainer = Container[headerContainer, loadedResourcesContainer, chatContainer], where
+ * chatContainer is a plain Container (Pi <=1.6) or TranscriptContainer (Pi 1.7+).
  * Prefer the container that already holds chat rows; fall back to that structural signature (empty session).
  */
 export function findChatContainer(root: unknown): ContainerLike | undefined {
@@ -112,14 +145,27 @@ export function findChatContainer(root: unknown): ContainerLike | undefined {
   const walk = (node: unknown): ContainerLike | undefined => {
     if (!node || typeof node !== "object" || seen.has(node)) return undefined;
     seen.add(node);
-    const children = (node as { children?: unknown[] }).children;
-    if (!Array.isArray(children)) return undefined;
-    if (isPlainContainer(node) && hasChatRows(children)) return node;
-    if (!structural && isPlainContainer(node) && children.length === 3 && children.every(isPlainContainer)) {
-      structural = children[2] as ContainerLike;
+    const children = readNodeChildren(node);
+    if (children) {
+      if (isChatContainerCandidate(node) && hasChatRows(children)) return node;
+      if (
+        !structural &&
+        isPlainContainer(node) &&
+        children.length === 3 &&
+        isPlainContainer(children[0]) &&
+        isPlainContainer(children[1]) &&
+        isChatContainerCandidate(children[2])
+      ) {
+        structural = children[2];
+      }
+      for (const child of children) {
+        const found = walk(child);
+        if (found) return found;
+      }
     }
-    for (const child of children) {
-      const found = walk(child);
+    const layoutRoot = (node as { layoutRoot?: unknown }).layoutRoot;
+    if (layoutRoot) {
+      const found = walk(layoutRoot);
       if (found) return found;
     }
     return undefined;

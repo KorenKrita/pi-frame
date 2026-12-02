@@ -1,6 +1,6 @@
 // Turn folding: settled turns collapse their tool rows and intermediate assistant prose into one summary line.
 // The last turn is never folded, so the live/most recent answer stays fully visible.
-import { assistantHasText, assistantHasVisible, isAssistantRow, isNoteRow, isToolRow, isUserRow, type ContainerLike, type Renderable } from "./chat.ts";
+import { assistantHasText, assistantHasVisible, chatRows, isAssistantRow, isNoteRow, isToolRow, isUserRow, type ContainerLike, type Renderable } from "./chat.ts";
 
 export type TurnFoldMode = "expanded" | "compact";
 
@@ -37,7 +37,7 @@ function userTimestamp(row: Renderable): number | undefined {
 }
 
 /** Split chat rows into turns; a turn starts at a user row. Rows before the first user row form a leading turn. */
-export function splitTurns(rows: Renderable[]): Renderable[][] {
+export function splitTurns(rows: readonly Renderable[]): Renderable[][] {
   const turns: Renderable[][] = [];
   let current: Renderable[] = [];
   for (const row of rows) {
@@ -59,7 +59,7 @@ function toolFailed(row: Renderable): boolean {
 /** `keepLast`: the last turn is live (agent streaming) and must stay fully visible. */
 export function computeFoldPlan(chat: ContainerLike, keepLast: boolean): FoldPlan {
   const plan: FoldPlan = { hidden: new WeakSet(), summary: new WeakMap(), stripThinking: new WeakSet() };
-  const turns = splitTurns(chat.children);
+  const turns = splitTurns(chatRows(chat));
   for (const turn of keepLast ? turns.slice(0, -1) : turns) {
     let lastAnswer: Renderable | undefined;
     for (const row of turn) {

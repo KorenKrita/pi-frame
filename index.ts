@@ -24,7 +24,7 @@ import {
 import { Container, Markdown, MouseRegion, Spacer, Text, getCapabilities, isKeyRelease, isKeyRepeat, matchesKey, stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { homedir } from "node:os";
 
-import { assistantRendersNothing, captureTui, findChatContainer, isAssistantRow, isToolRow, type ContainerLike, type Renderable, type TuiLike } from "./chat.ts";
+import { assistantRendersNothing, captureTui, chatRows, findChatContainer, isAssistantRow, isToolRow, type ContainerLike, type Renderable, type TuiLike } from "./chat.ts";
 import { DOTTED, fitLine, frame, frameOverhead, MIN_FRAME_WIDTH, ROUNDED_DASHED, rule, SQUARE, trimBlankEdges, type FrameStyle } from "./frame.ts";
 import { clampLine, formatTokens, toolLine, type ToolStatus } from "./tool-line.ts";
 import { computeFoldPlan, EMPTY_PLAN, formatSummary, type FoldPlan, type TurnFoldMode } from "./turn-fold.ts";
@@ -593,7 +593,8 @@ function userEntryText(message: { content?: unknown }): string {
 /** Pair user rows with branch user entries in order; each gets its send time and the model/thinking level then in effect. */
 function syncUserMeta(chat: ContainerLike): void {
   const state = S();
-  if (!state.branch || !state.shownEntries || !chat.children.some((r) => r instanceof UserMessageComponent && !state.userMeta.has(r))) return;
+  const rows = chatRows(chat);
+  if (!state.branch || !state.shownEntries || !rows.some((r) => r instanceof UserMessageComponent && !state.userMeta.has(r))) return;
   let branch: readonly any[];
   let shown: readonly any[];
   try {
@@ -635,7 +636,7 @@ function syncUserMeta(chat: ContainerLike): void {
   }
   const metas = state.userMetas;
   let next = 0;
-  for (const row of chat.children) {
+  for (const row of rows) {
     if (!(row instanceof UserMessageComponent)) continue;
     const text = (row as unknown as { text: string }).text;
     let i = next;
@@ -742,7 +743,8 @@ const NATIVE_STATUS_PREFIXES = ["Tool output:", "Thinking blocks:"];
 
 /** pi appends dim "Tool output: …" / "Thinking blocks: …" rows to the transcript; the footer status covers both. */
 function pruneNativeStatusRows(chat: ContainerLike): void {
-  const rows = chat.children;
+  const rows = chatRows(chat);
+  const toRemove: Renderable[] = [];
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
     if (!(row instanceof Text)) continue;
@@ -750,11 +752,22 @@ function pruneNativeStatusRows(chat: ContainerLike): void {
     if (typeof text !== "string") continue;
     const plain = stripTerminalSequences(text);
     if (!NATIVE_STATUS_PREFIXES.some((p) => plain.startsWith(p))) continue;
-    rows.splice(i, 1);
-    if (rows[i - 1] instanceof Spacer) {
-      rows.splice(i - 1, 1);
+    toRemove.push(row);
+    if (i > 0 && rows[i - 1] instanceof Spacer) {
+      toRemove.push(rows[i - 1]!);
       i--;
     }
+  }
+  if (toRemove.length === 0) return;
+  const removable = chat as unknown as { removeChild?: (c: Renderable) => void };
+  if (typeof removable.removeChild === "function") {
+    for (const row of toRemove) removable.removeChild(row);
+    return;
+  }
+  const mutable = chat.children;
+  for (const row of toRemove) {
+    const idx = mutable.lastIndexOf(row);
+    if (idx !== -1) mutable.splice(idx, 1);
   }
 }
 
@@ -765,7 +778,7 @@ function recomputePlan(chat: ContainerLike): void {
   state.fold = state.foldMode === "compact" ? computeFoldPlan(chat, state.streaming) : EMPTY_PLAN;
   const tight = new WeakSet<object>();
   let prevIsTool = false;
-  for (const row of chat.children) {
+  for (const row of chatRows(chat)) {
     const hidden = state.fold.hidden.has(row);
     const isSummary = hidden && state.fold.summary.has(row);
     if (hidden && !isSummary) continue;
@@ -835,7 +848,7 @@ export default function piFrame(pi: ExtensionAPI): void {
       // oneLine and preview both map to Pi's false. A real three-state mode change
       // must still clear per-row Output overrides when Pi's global setter is a no-op.
       if (changed) {
-        for (const row of state.chat?.children ?? []) {
+        for (const row of state.chat ? chatRows(state.chat) : []) {
           if (isToolRow(row) && (row as unknown as ToolDisplayState).expanded !== (mode === "native")) row.setExpanded(mode === "native");
         }
       }

@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { Container, ScrollView, Text, TuiAltScreen, VStack } from "@earendil-works/pi-tui";
 
+import { chatRows, findChatContainer } from "../chat.ts";
 import { withTranscriptAnchor } from "../viewport.ts";
 
 /** Output sink: layout is computed by the TUI, terminal bytes are irrelevant here. */
@@ -316,5 +317,173 @@ describe("withTranscriptAnchor (real TuiAltScreen + ScrollView)", () => {
     });
     expect(ran).toBe(true);
     expect(transcript.scrollTop).toBe(0);
+  });
+
+  test("Pi 1.7 Container.rendered layout + TranscriptContainer.mountedRows keep anchor without reading .children", async () => {
+    class RenderedContainer extends Container {
+      rendered?: { width: number; children: Row[]; heights: number[] };
+      childrenGetterCalls = 0;
+      private readonly backing: Row[] = [];
+      override addChild(c: Row): void {
+        this.backing.push(c);
+        super.addChild(c);
+      }
+      get mountedRows(): readonly Row[] {
+        return this.backing;
+      }
+      override get children(): Row[] {
+        this.childrenGetterCalls++;
+        return this.backing;
+      }
+      override render(width: number): string[] {
+        const heights: number[] = [];
+        const lines: string[] = [];
+        for (const child of this.backing) {
+          const out = child.render(width);
+          heights.push(out.length);
+          lines.push(...out);
+        }
+        // Simulate Pi 1.7: expose `rendered`, clear Pi 1.6 `childLines` and legacy `mouseLayout`.
+        this.rendered = { width, children: [...this.backing], heights };
+        (this as unknown as { childLines?: unknown; mouseLayout?: unknown }).childLines = undefined;
+        (this as unknown as { mouseLayout?: unknown }).mouseLayout = undefined;
+        return lines;
+      }
+    }
+
+    const terminal = new SinkTerminal(80, 12);
+    const tui = new TuiAltScreen(terminal);
+    const document = new RenderedContainer();
+    const header = new Row("hdr", 2);
+    const chat = new RenderedContainer();
+    const rows = [5, 5, 5, 5, 5, 5].map((h, i) => new Row(`r${i}`, h));
+    for (const r of rows) chat.addChild(r);
+    document.addChild(header);
+    document.addChild(chat as unknown as Row);
+
+    const transcript = new ScrollView(document, { follow: "end", primary: true, overscroll: "chain" });
+    const dock = new Container();
+    dock.addChild(new Text("dock\nfooter", 0, 0));
+    tui.setLayoutRoot(
+      new VStack([
+        { component: transcript, basis: 0, grow: 1, shrink: 1, minSize: 1 },
+        { component: dock, basis: "auto", grow: 0, shrink: 0, minSize: DOCK_ROWS },
+      ]),
+    );
+    tui.start();
+    tui.renderNow();
+
+    // Anchor on r2 line 3 (hdr=2, r0=5, r1=5 -> r2 starts at 12, line 3 = 15)
+    transcript.scrollTo(15);
+    tui.renderNow();
+    const callsBefore = chat.childrenGetterCalls;
+
+    withTranscriptAnchor(tui, chat, () => {
+      rows[0]!.height = 11; // +6 above r2
+    });
+    tui.renderNow();
+
+    expect(transcript.scrollTop).toBe(21);
+    expect(transcript.isFollowingEnd).toBe(false);
+    expect(chat.childrenGetterCalls).toBe(callsBefore);
+  });
+
+  test("findChatContainer locates Pi 1.7 TranscriptContainer via layoutRoot without triggering .children", () => {
+    class FakeTranscriptContainer extends Container {
+      childrenGetterCalls = 0;
+      private readonly backing: Row[] = [];
+      renderEndFirst(): void {}
+      completeNow(): boolean { return false; }
+      childComponents(): readonly Row[] {
+        return this.backing;
+      }
+      override get children(): Row[] {
+        this.childrenGetterCalls++;
+        return this.backing;
+      }
+    }
+
+    const header = new Container();
+    const resources = new Container();
+    const chat = new FakeTranscriptContainer();
+    const doc = new Container();
+    doc.addChild(header);
+    doc.addChild(resources);
+    doc.addChild(chat);
+
+    const terminal = new SinkTerminal(80, 12);
+    const tui = new TuiAltScreen(terminal);
+    tui.setLayoutRoot(new VStack([{ component: new ScrollView(doc, { follow: "end", primary: true }), basis: 0, grow: 1 }]));
+
+    expect(findChatContainer(tui)).toBe(chat);
+    expect(chat.childrenGetterCalls).toBe(0);
+  });
+
+  test("components with an unrelated .rendered cache field (e.g. FooterComponent in header) do not break anchoring", async () => {
+    class CachedLeaf {
+      // Mirrors Pi 1.7 FooterComponent's private `rendered` cache shape: no `children`/`heights`.
+      rendered: { inputs: Record<string, unknown>; lines: string[] } = { inputs: {}, lines: [] };
+      constructor(public height: number) {}
+      render(_width: number): string[] {
+        const lines = Array.from({ length: this.height }, (_, i) => `leaf:${i}`);
+        this.rendered = { inputs: { height: this.height }, lines };
+        return lines;
+      }
+      invalidate(): void {}
+    }
+
+    const terminal = new SinkTerminal(80, 12);
+    const tui = new TuiAltScreen(terminal);
+    const header = new Container();
+    const leaf = new CachedLeaf(2);
+    header.addChild(leaf);
+    const chat = new Container();
+    const rows = [5, 5, 5, 5, 5, 5].map((h, i) => new Row(`r${i}`, h));
+    for (const r of rows) chat.addChild(r);
+    const document = new Container();
+    document.addChild(header);
+    document.addChild(chat);
+
+    const transcript = new ScrollView(document, { follow: "end", primary: true, overscroll: "chain" });
+    const dock = new Container();
+    dock.addChild(new Text("dock\nfooter", 0, 0));
+    tui.setLayoutRoot(
+      new VStack([
+        { component: transcript, basis: 0, grow: 1, shrink: 1, minSize: 1 },
+        { component: dock, basis: "auto", grow: 0, shrink: 0, minSize: DOCK_ROWS },
+      ]),
+    );
+    tui.start();
+    tui.renderNow();
+
+    // Scroll to r2 line 2 (leaf=2, r0=5, r1=5 -> r2 starts at 12, line 2 = 14)
+    transcript.scrollTo(14);
+    tui.renderNow();
+
+    withTranscriptAnchor(tui, chat, () => {
+      leaf.height = 8; // +6 above chat
+    });
+    tui.renderNow();
+
+    expect(transcript.scrollTop).toBe(20);
+    expect(transcript.isFollowingEnd).toBe(false);
+  });
+
+  test("chatRows reads mountedRows/childComponents without triggering TranscriptContainer.children", () => {
+    const r0 = new Row("r0", 2);
+    let childrenReads = 0;
+    class VirtualChat extends Container {
+      private readonly live = [r0];
+      get mountedRows(): readonly Row[] {
+        return this.live;
+      }
+      override get children(): Row[] {
+        childrenReads++;
+        return this.live;
+      }
+    }
+    const chat = new VirtualChat();
+    expect(chatRows(chat)).toEqual([r0]);
+    expect(childrenReads).toBe(0);
   });
 });

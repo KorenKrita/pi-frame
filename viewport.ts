@@ -7,10 +7,11 @@
 // (or header/resources block) is under the first viewport line, plus its in-row offset, and
 // restores that place after the change.
 //
-// Positions come from the containers' own `mouseLayout` (filled by Container.render on every
-// frame, at the width the transcript was rendered), so they match what the layout engine
-// produced. After the change the *document* is rendered once at that width: this runs
-// pi-frame's chat.render hook (fold/tight recomputation), refreshes every mouseLayout, and
+// Positions come from the containers' own render layout (`rendered` in Pi 1.7+, `childLines`
+// in Pi 1.6, falling back to `mouseLayout` in Pi 1.4/1.5; filled by Container.render on every
+// frame at the transcript width), so they match what the layout engine produced. After the
+// change the *document* is rendered once at that width: this runs pi-frame's chat.render hook
+// (fold/tight recomputation), refreshes every container layout, and
 // accounts for header/loaded-resources rows above the chat changing height. The ScrollView's
 // bounds are then updated to the new content height before scrolling, so scrollTo() clamps
 // against the new layout rather than the old one.
@@ -27,14 +28,30 @@ import { isViewportTUI, type ScrollView, type TUI } from "@earendil-works/pi-tui
 
 import type { ContainerLike, Renderable } from "./chat.ts";
 
-interface MouseLayoutEntry {
+interface RowLayoutEntry {
   component: Renderable;
   height: number;
 }
 
-interface WithMouseLayout extends Renderable {
+interface RenderedContainerLayout {
+  width: number;
+  children: readonly Renderable[];
+  heights: readonly number[];
+}
+
+interface ChildLinesLayout {
+  width: number;
+  children: readonly Renderable[];
+  parts: readonly (readonly string[])[];
+}
+
+interface WithContainerLayout extends Renderable {
   children?: Renderable[];
-  mouseLayout?: { width: number; children: MouseLayoutEntry[] };
+  mountedRows?: readonly Renderable[];
+  childComponents?: () => readonly Renderable[];
+  rendered?: RenderedContainerLayout;
+  childLines?: ChildLinesLayout;
+  mouseLayout?: { width: number; children: readonly RowLayoutEntry[] };
 }
 
 interface LayoutBoxLike {
@@ -53,15 +70,55 @@ interface Anchor {
   tui: AltScreenInternals;
   scrollView: ScrollView;
   /** The ScrollView's child: pi's documentContainer. */
-  document: WithMouseLayout;
+  document: WithContainerLayout;
   /** Chat rows, or document-level blocks while reading the header/resources. */
-  container: WithMouseLayout;
+  container: WithContainerLayout;
   /** Siblings at anchor time; used to find a survivor when the row is gone. */
   order: Renderable[];
   index: number;
   /** Lines into the row at the first viewport line. */
   offset: number;
   width: number;
+}
+
+function readRowLayout(container: WithContainerLayout): { width: number; entries: readonly RowLayoutEntry[] } | undefined {
+  const rendered = container.rendered as Partial<RenderedContainerLayout> | undefined;
+  if (
+    rendered &&
+    typeof rendered.width === "number" &&
+    Array.isArray(rendered.children) &&
+    Array.isArray(rendered.heights) &&
+    rendered.children.length === rendered.heights.length
+  ) {
+    return {
+      width: rendered.width,
+      entries: rendered.children.map((component, index) => ({
+        component,
+        height: rendered.heights![index]!,
+      })),
+    };
+  }
+  const childLines = container.childLines as Partial<ChildLinesLayout> | undefined;
+  if (
+    childLines &&
+    typeof childLines.width === "number" &&
+    Array.isArray(childLines.children) &&
+    Array.isArray(childLines.parts) &&
+    childLines.children.length === childLines.parts.length
+  ) {
+    return {
+      width: childLines.width,
+      entries: childLines.children.map((component, index) => ({
+        component,
+        height: childLines.parts![index]!.length,
+      })),
+    };
+  }
+  const legacy = container.mouseLayout as { width?: unknown; children?: unknown } | undefined;
+  if (legacy && typeof legacy.width === "number" && Array.isArray(legacy.children)) {
+    return { width: legacy.width, entries: legacy.children as readonly RowLayoutEntry[] };
+  }
+  return undefined;
 }
 
 function findScrollBox(box: LayoutBoxLike | undefined, scrollView: unknown): LayoutBoxLike | undefined {
@@ -74,21 +131,21 @@ function findScrollBox(box: LayoutBoxLike | undefined, scrollView: unknown): Lay
   return undefined;
 }
 
-/** Line offset of `target` inside `root`, summing last-frame mouseLayout heights through nested containers. */
-function offsetWithin(root: WithMouseLayout, target: Renderable): number | undefined {
+/** Line offset of `target` inside `root`, summing last-frame container row heights through nested containers. */
+function offsetWithin(root: WithContainerLayout, target: Renderable): number | undefined {
   if (root === target) return 0;
-  const rows = root.mouseLayout?.children;
+  const rows = readRowLayout(root)?.entries;
   if (!rows) return undefined;
   let y = 0;
   for (const entry of rows) {
-    const inner = offsetWithin(entry.component as WithMouseLayout, target);
+    const inner = offsetWithin(entry.component as WithContainerLayout, target);
     if (inner !== undefined) return y + inner;
     y += entry.height;
   }
   return undefined;
 }
 
-function takeAnchor(tui: unknown, chat: WithMouseLayout | undefined): Anchor | undefined {
+function takeAnchor(tui: unknown, chat: WithContainerLayout | undefined): Anchor | undefined {
   if (!chat || !tui || typeof tui !== "object") return undefined;
   if (!isViewportTUI(tui as TUI)) return undefined;
   const internals = tui as unknown as AltScreenInternals;
@@ -97,21 +154,21 @@ function takeAnchor(tui: unknown, chat: WithMouseLayout | undefined): Anchor | u
   const scrollView = layout.primaryScrollView ?? internals.getPrimaryScrollView?.();
   if (!scrollView || scrollView.isFollowingEnd) return undefined;
 
-  const document = findScrollBox(layout.root, scrollView)?.children?.[0]?.component as WithMouseLayout | undefined;
+  const document = findScrollBox(layout.root, scrollView)?.children?.[0]?.component as WithContainerLayout | undefined;
   if (!document) return undefined;
   const chatTop = offsetWithin(document, chat);
   if (chatTop === undefined) return undefined;
   // Global tool expansion also changes Pi's header and loaded resources. Anchor those
   // blocks by identity too, rather than leaving an absolute scrollTop in the old layout.
   const container = scrollView.scrollTop < chatTop ? document : chat;
-  const rows = container.mouseLayout;
+  const rows = readRowLayout(container);
   if (!rows) return undefined;
   const target = scrollView.scrollTop - (container === chat ? chatTop : 0);
 
-  const order = rows.children.map((entry) => entry.component);
+  const order = rows.entries.map((entry) => entry.component);
   let y = 0;
-  for (let index = 0; index < rows.children.length; index++) {
-    const height = rows.children[index]!.height;
+  for (let index = 0; index < rows.entries.length; index++) {
+    const height = rows.entries[index]!.height;
     if (target < y + height) {
       return { tui: internals, scrollView, document, container, order, index, offset: Math.max(0, target - y), width: rows.width };
     }
@@ -123,7 +180,7 @@ function takeAnchor(tui: unknown, chat: WithMouseLayout | undefined): Anchor | u
 
 function restoreAnchor(anchor: Anchor): void {
   const { container } = anchor;
-  const live = new Set<Renderable>(container.children ?? []);
+  const live = new Set<Renderable>(container.mountedRows ?? container.childComponents?.() ?? container.children ?? []);
   // The anchored row, or the first row after it that still exists.
   let row: Renderable | undefined;
   let offset = anchor.offset;
@@ -138,10 +195,10 @@ function restoreAnchor(anchor: Anchor): void {
   if (!row) return;
 
   // One document render at the transcript width: runs pi-frame's chat hook, refreshes
-  // every mouseLayout, and yields the new content height. The next frame renders the same.
+  // every container layout, and yields the new content height. The next frame renders the same.
   const contentHeight = anchor.document.render(anchor.width).length;
   const containerTop = offsetWithin(anchor.document, container);
-  const rows = container.mouseLayout?.children;
+  const rows = readRowLayout(container)?.entries;
   if (containerTop === undefined || !rows) return;
   let top = 0;
   let rowHeight = 0;
@@ -168,7 +225,7 @@ function restoreAnchor(anchor: Anchor): void {
  * mode, before the first layout, or when the transcript is following its end.
  */
 export function withTranscriptAnchor<T>(tui: unknown, chat: ContainerLike | undefined, change: () => T): T {
-  const anchor = takeAnchor(tui, chat as WithMouseLayout | undefined);
+  const anchor = takeAnchor(tui, chat as WithContainerLayout | undefined);
   const result = change();
   if (anchor) restoreAnchor(anchor);
   return result;
