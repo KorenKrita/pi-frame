@@ -626,6 +626,21 @@ describe("complete tool input and output", () => {
     expect(show(row)).not.toContain("Promise.allSettled");
   });
 
+  test("one-line codemode rows display args.description and keep full args when expanded", () => {
+    const row = h.add(
+      "codemode",
+      { description: "Check repository status", code: "return await $('git status');" },
+      {},
+      result("clean"),
+    );
+    expect(show(row)).toContain("Check repository status");
+    expect(show(row)).not.toContain("git status");
+    h.press();
+    const expanded = show(row);
+    expect(expanded).toContain("Check repository status");
+    expect(expanded).toContain("git status");
+  });
+
   test("the tool page of /frame-settings shows the current modes and persists changes to the session", async () => {
     const offered = await h.toolSettings({ toolMode: "preview", fold: true });
     expect(offered).toMatchObject({ toolMode: "oneLine", fold: false });

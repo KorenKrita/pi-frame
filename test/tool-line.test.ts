@@ -83,4 +83,37 @@ describe("codemode summary", () => {
       expect(toolLine({ toolName: "codemode", args: { code }, status: "pending", details }, 120, paint)).toContain("// @options:");
     }
   });
+
+  test("prefers args.description over code, and combines it with nested calls when both exist", () => {
+    const code = "const x = await read('a.ts');\nreturn x;";
+    const pending = toolLine(
+      { toolName: "codemode", args: { description: "  Read config\nsecond line  ", code }, status: "pending" },
+      120,
+      paint,
+    );
+    expect(pending).toContain("Read config …");
+    expect(pending).not.toContain("const x");
+
+    const details = { calls: [call("read", '{"path":"a.ts"}'), call("bash", '{"command":"npm test"}', "error")] };
+    const combined = toolLine(
+      { toolName: "codemode", args: { description: "Run smoke check", code }, status: "error", output: "fail", details },
+      120,
+      paint,
+    );
+    expect(combined).toContain("Run smoke check · read ×1, bash ×1 npm test · 1 failed");
+    expect(combined).not.toContain("const x");
+  });
+
+  test("ignores whitespace-only or non-string description and falls back to calls or code", () => {
+    const code = "return 42;";
+    const details = { calls: [call("read", '{"path":"a.ts"}')] };
+    for (const description of ["", "   \n\t  ", 123, null]) {
+      expect(
+        toolLine({ toolName: "codemode", args: { description, code }, status: "success", output: "42", details }, 120, paint),
+      ).toContain("read ×1");
+      expect(
+        toolLine({ toolName: "codemode", args: { description, code }, status: "pending" }, 120, paint),
+      ).toContain("return 42;");
+    }
+  });
 });

@@ -139,9 +139,13 @@ export function describeArgs(input: ToolLineInput): string {
     case "ls":
       return shortPath(args.path, input) || ".";
     case "codemode": {
+      const rawDesc = str(args.description).trim();
+      const desc = rawDesc ? firstLine(rawDesc) : "";
       const calls = describeCodemodeCalls(input.details);
+      if (desc && calls) return `${desc} · ${calls}`;
+      if (desc) return desc;
       if (calls) return calls;
-      // No calls yet (pending, or a script that called nothing): show the script's first line, as before.
+      // No description or calls yet (pending, or a script that called nothing): show the script's first line, as before.
       return firstLine(str(args.code));
     }
     default: {
