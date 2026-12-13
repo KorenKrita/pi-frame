@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/KorenKrita/pi-frame.git" },
   "keywords": ["pi-package", "pi-extension", "tui"],
-  "pi": { "extensions": ["./index.ts"] },
+  "pi": { "extensions": ["./index.ts"], "messages": "read-only" },
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit -p .",
